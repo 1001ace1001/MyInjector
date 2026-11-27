@@ -64,11 +64,12 @@ class ObfsTableCreator(val bridge: DexKitBridge, base: ObfsInfo) {
 }
 ''']
 out.append(body((root / 'arch/OpcodeUtils.kt').read_text()))
-for name in ['TelegramFactoryFields', 'SearchStateDeobf', 'StickerStreamDeobf', 'EmojiDeobf', 'TelegramResources', 'TelegramApiDeobf', 'TelegramNamedMembers', 'AnchoredSearchDeobf', 'MessageSearchWindow', 'MessageSearchFilters', 'TelegramDexUtils', 'TelegramDexScan', 'ProfileAvatarBlurDeobf', 'ProfileActivityRowsDeobf', 'SecretMediaDeobf', 'ProfileMenuDeobf', 'InfoContainerDeobf']:
+for name in ['TelegramFactoryFields', 'SearchStateDeobf', 'StickerStreamDeobf', 'EmojiDeobf', 'TelegramResources', 'TelegramApiDeobf', 'TelegramNamedMembers', 'AnchoredSearchDeobf', 'MessageSearchWindow', 'MessageSearchFilters', 'TelegramDexUtils', 'TelegramDexScan', 'ProfileAvatarBlurDeobf', 'ProfileActivityRowsDeobf', 'SecretMediaDeobf', 'ProfileMenuDeobf', 'InfoContainerDeobf', 'StickerPackRefreshDeobf']:
     out.append(body(source(name)))
 for name, func in [('OpenLinkDialog', 'findOpenLinkDialog'), ('EmojiStickerMenu', 'findEmojiStickerMenu'), ('CopyPrivateChatLink', 'findCopyPrivateChatLink'), ('ShowDCInProfile', 'findProfileDataCenter'), ('HistoricalNewsOption', 'findHistoricalNews'), ('RepeatMessage', 'findRepeatMessage')]:
     out.append(function(source(name), func))
 out.append(function(source('EmojiStickerMenu'), 'findEmojiStickerMenuDynamic'))
+out.append(function(source('FixAccessibilityNodeClassName'), 'findAccessibilityNodeProviders'))
 
 classes = ['Settings', 'ContactPermission', 'AutoCheckDeleteMessageOption', 'MutualContact', 'DisableVoiceOrCameraButton', 'DefaultSearchTab', 'HidePhoneNumber', 'AutoUncheckSharePhoneNumber', 'AlwaysShowStorySaveIcon', 'ShowMsgId', 'ProhibitChannelSwitching', 'FixHasAppToOpen', 'LongClickMention', 'AntiAntiCopy', 'AvatarPagerScrollToCurrent', 'OpenTgUserLink']
 helpers = {
@@ -95,17 +96,26 @@ for name, (start, end) in prefixes.items():
     code = s[s.index(start):s.index(end)]
     out.append('private fun audit' + name + '(creator: ObfsTableCreator) {\n' + code + '\n}')
 
+# 检查运行时单独解析的 API，避免只检查 findHistoricalNews 而漏掉初始化失败。
+history_apis = set()
+for name in ['HistoricalNewsOption', 'AnchoredMessageSearch', 'SearchFiltersUi']:
+    for kind, args in re.findall(r'\b(telegramApi(?:Class|Method|Field))\((?:classLoader|loader), ("[^\n]+?)\)', source(name)):
+        history_apis.add(f'    {kind}(bridge, {args})')
+out.append('private fun auditHistoricalNewsApis(bridge: DexKitBridge) {\n' +
+           '\n'.join(sorted(history_apis)) + '\n}')
+
 out.append((base / 'telegram_audit_extra.kt').read_text())
 permission_methods = '\n'.join(function(source('RepeatMessage'), name) for name in ['canSend', 'canSendWhileSearching'])
 permission_methods = permission_methods.replace('private fun canSend(', 'fun canSend(')
 out.append((base / 'telegram_repeat_permissions_test.kt').read_text().replace('// PRODUCTION_METHODS', permission_methods))
 
 out.append('''
-fun auditAll(bridge: DexKitBridge) {
+fun auditAll(bridge: DexKitBridge, features: Set<String> = emptySet()) {
     val base = (bridge.getClassData("org.telegram.ui.ActionBar.BaseFragment") ?: bridge.findClass { matcher { addField { name("fragmentView"); type("android.view.View") } } }.single()).toObfsInfo()
     val failures = mutableListOf<String>()
     var passed = 0
     fun checkFeature(name: String, action: () -> Unit) {
+        if (features.isNotEmpty() && name !in features) return
         try { action(); println("PASS $name"); passed++ }
         catch (t: Throwable) { println("FAIL $name ${t.message}"); t.printStackTrace(); failures += name }
     }
@@ -124,7 +134,8 @@ fun auditAll(bridge: DexKitBridge) {
     }
 ''')
 for name in classes:
-    out.append(f'    checkFeature("{name}") {{ Audit{name}.deobf(creator()) }}')
+    validation = '.also { auditTopicSwitching(bridge, it) }' if name == 'ProhibitChannelSwitching' else ''
+    out.append(f'    checkFeature("{name}") {{ Audit{name}.deobf(creator()){validation} }}')
 for name in prefixes:
     out.append(f'    checkFeature("{name}") {{ audit{name}(creator()) }}')
 for name, call in [
@@ -133,12 +144,16 @@ for name, call in [
     ('ShowDCInProfile', 'findProfileDataCenter(bridge, bridge.getMethodData(findProfileActivityRows(bridge, base.className).getValue("updateRows"))!!.className).mapValues { it.value.descriptor }'),
     ('OpenLinkDialog', 'findOpenLinkDialog(bridge)'),
     ('EmojiStickerMenu', 'findEmojiStickerMenu(bridge, base.className)'),
+    ('RefreshStickerPacks', 'findStickerPackRefresh(bridge).also { auditStickerPackRefresh(bridge, it) }'),
+    ('FixAccessibilityNodeClassName', 'findAccessibilityNodeProviders(bridge)'),
     ('CopyPrivateChatLink', 'findCopyPrivateChatLink(bridge)'),
     ('SaveSecretImage', 'findSaveSecretImage(bridge, base.className)'),
     ('AddSubItemChannel', 'findProfileMenu(bridge)'),
     ('AddInfoContainer', 'findInfoContainer(bridge, findProfileMenu(bridge).getValue("menu"))'),
     ('Anchored search state', 'findSearchState(bridge, bridge.getMethodData(findCopyPrivateChatLink(bridge).getValue("createMenu"))!!.className)'),
-    ('HistoricalNewsOption', 'findHistoricalNews(bridge, bridge.getMethodData(findCopyPrivateChatLink(bridge).getValue("createMenu"))!!.className)'),
+    ('HistoricalNewsOption', 'findHistoricalNews(bridge, bridge.getMethodData(findCopyPrivateChatLink(bridge).getValue("createMenu"))!!.className).also { auditHistoricalNewsApis(bridge) }'),
+    ('Anchored search list', 'findAnchoredSearch(bridge, bridge.getMethodData(findCopyPrivateChatLink(bridge).getValue("createMenu"))!!.className)'),
+    ('Search controls', 'findSearchControls(bridge, bridge.getMethodData(findCopyPrivateChatLink(bridge).getValue("createMenu"))!!.className)'),
     ('RepeatMessage', 'findCopyPrivateChatLink(bridge).let { findRepeatMessage(bridge, bridge.getMethodData(it.getValue("createMenu"))!!.className, it.getValue("createMenu"), it.getValue("options")) }')
 ]:
     out.append(f'    checkFeature("{name}") {{ validateMap({call}) }}')
@@ -149,6 +164,7 @@ out.append('''
     checkFeature("Reflection shapes") { auditReflectionShapes(bridge) }
     checkFeature("Repeat menu availability") { RepeatPermissionTest.run() }
     println("AUDIT $passed passed, ${failures.size} failed: $failures")
+    check(passed + failures.size > 0) { "No matching feature: $features" }
     check(failures.isEmpty()) { "Failed: $failures" }
 }
 ''')

@@ -8,6 +8,130 @@ import org.luckypray.dexkit.DexKitBridge
 /** 可选的真实 APK 回归检查；样本不随仓库分发，环境变量见 docs/bilibili-compatibility.md。 */
 class BiliApkCompatibilityTest {
     @Test
+    fun locatesAvHeadlineIn919() {
+        val apk = System.getenv("BILI_NEW_SHARE_APK")
+        val library = System.getenv("DEXKIT_HOST_LIBRARY")
+        assumeTrue("Requires the 9.19.0 APK and a host DexKit JNI library", apk != null && library != null)
+        System.load(library!!)
+        DexKitBridge.create(apk!!).use { bridge ->
+            assertEquals(mapOf(
+                "render" to "Lcom/bilibili/ship/theseus2/ugc/intro/ugcheadline/u;->a(Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;I)V",
+                "helper" to "Lcom/bilibili/ship/theseus2/ugc/intro/ugcheadline/u;->c:Lcom/bilibili/ship/theseus2/ugc/intro/ugcheadline/r;",
+                "aid" to "Lcom/bilibili/ship/theseus2/ugc/intro/ugcheadline/r;->c()J",
+                "bvid" to "Lcom/bilibili/ship/theseus2/ugc/intro/ugcheadline/r;->d()Ljava/lang/String;",
+                "item" to "Lcom/bilibili/ship/theseus2/ugc/intro/ugcheadline/y;-><init>(Ljava/lang/String;Lcom/bilibili/ship/theseus2/ugc/intro/ugcheadline/UgcMetaIcon;Ljava/lang/String;Landroidx/compose/ui/graphics/Color;I)V",
+            ), locateBiliAvHeadline(bridge).mapValues { it.value.descriptor })
+        }
+    }
+
+    @Test
+    fun locatesCoverViewerIn919() {
+        val apk = System.getenv("BILI_NEW_SHARE_APK")
+        val library = System.getenv("DEXKIT_HOST_LIBRARY")
+        assumeTrue("Requires the 9.19.0 APK and a host DexKit JNI library", apk != null && library != null)
+        System.load(library!!)
+        DexKitBridge.create(apk!!).use { bridge ->
+            assertEquals(mapOf(
+                "intent" to "Lcom/bilibili/bplus/baseplus/activity/ImagesViewerActivity;->m9(Landroidx/fragment/app/FragmentActivity;Ljava/util/ArrayList;Ljava/util/ArrayList;Lcom/bilibili/bplus/imageviewer/CropType;Landroid/graphics/Rect;)Landroid/content/Intent;",
+            ), locateBiliCover(bridge).mapValues { it.value.descriptor })
+        }
+    }
+
+    @Test
+    fun locatesSubtitlesIn919() {
+        val apk = System.getenv("BILI_NEW_SHARE_APK")
+        val library = System.getenv("DEXKIT_HOST_LIBRARY")
+        assumeTrue("Requires the 9.19.0 APK and a host DexKit JNI library", apk != null && library != null)
+        System.load(library!!)
+        DexKitBridge.create(apk!!).use { bridge ->
+            val members = locateBiliSubtitles(bridge)
+            assertEquals("c", members.getValue("menu").memberName)
+            assertEquals("a", members.getValue("click").memberName)
+            assertEquals("e", members.getValue("dismiss").memberName)
+            assertEquals("Lyud2;->a:Z", members.getValue("loading").descriptor)
+            assertEquals("Lyud2;->n:Ljava/lang/Throwable;", members.getValue("error").descriptor)
+            assertEquals("Lcom/bilibili/ship/theseus2/united/page/subtitle/TheseusSubtitleService;->d:Luqr1;",
+                members.getValue("serviceMedia").descriptor)
+            assertEquals("Lo062\$a;->a:Ljava/lang/String;", members.getValue("target").descriptor)
+            assertEquals("e762", members.getValue("content").className)
+            assertEquals("clickable-O2vRcR0\$default", members.getValue("clickable").memberName)
+            assertEquals("Lt062;->a(Lo062;Ljava/util/List;)Lo062;", members.getValue("filter").descriptor)
+            assertEquals("Lo062;->a:Ljava/util/List;", members.getValue("channelItems").descriptor)
+            assertEquals("Lcom/bilibili/ship/theseus/united/page/toolbar/MenuService;->b:Landroidx/fragment/app/FragmentActivity;",
+                members.getValue("toolbarContext").descriptor)
+            assertEquals("Lcom/bilibili/ship/theseus/united/page/toolbar/MenuService;->n:Ltv/danmaku/biliplayerv2/PlayerContainer;",
+                members.getValue("toolbarContainer").descriptor)
+            assertEquals("Lcom/bilibili/ship/theseus/united/page/toolbar/MenuService\$createSettingGroup\$2;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;",
+                members.getValue("toolbarGroup").descriptor)
+            assertEquals("Lcom/bilibili/ship/theseus/united/page/toolbar/MenuService\$createSettingGroup\$2;->this$0:Lcom/bilibili/ship/theseus/united/page/toolbar/MenuService;",
+                members.getValue("toolbarGroupOwner").descriptor)
+            assertEquals("Lcom/bilibili/playerbizcommonv2/widget/setting/channel/VideoSettingButtonComponent;->a(Lgyo2;Landroidx/compose/runtime/Composer;I)V",
+                members.getValue("toolbarItem").descriptor)
+            assertEquals("clickableNoInteraction\$default", members.getValue("toolbarClickable").memberName)
+            assertEquals("Ltv/danmaku/biliplayerv2/service/interact/biz/InteractLayerService;->g:Ltv/danmaku/biliplayerv2/PlayerContainer;",
+                members.getValue("legacyContainer").descriptor)
+        }
+    }
+
+    @Test
+    fun locatesCommentRoutesIn919() {
+        val apk = System.getenv("BILI_NEW_SHARE_APK")
+        val library = System.getenv("DEXKIT_HOST_LIBRARY")
+        assumeTrue("Requires the 9.19.0 APK and a host DexKit JNI library", apk != null && library != null)
+        System.load(library!!)
+        DexKitBridge.create(apk!!).use { bridge ->
+            assertEquals(mapOf(
+                "legacy" to "Ljok2;->intercept(Lcom/bilibili/lib/blrouter/RouteInterceptor\$Chain;)Lcom/bilibili/lib/blrouter/RouteResponse;",
+                "theseus2" to "Lcom/bilibili/ship/theseus2/detail/route/ugc/b;->a(Lkntr/base/router/target/RouterTargetContext;Ljava/lang/String;Lpzf2;)Lkntr/base/router/target/RouterTarget;",
+            ), locateBiliCommentRoutes(bridge).mapValues { it.value.descriptor })
+        }
+    }
+
+    @Test
+    fun locatesCommentMenuIn919() {
+        val apk = System.getenv("BILI_NEW_SHARE_APK")
+        val library = System.getenv("DEXKIT_HOST_LIBRARY")
+        assumeTrue("Requires the 9.19.0 APK and a host DexKit JNI library", apk != null && library != null)
+        System.load(library!!)
+        DexKitBridge.create(apk!!).use { bridge ->
+            val members = locateBiliCommentLink(bridge)
+            assertEquals("kntr.common.comment.page.ui.CommentMoreMenuKt", members.getValue("menu").className)
+            assertEquals(mapOf(
+                "commentId" to "Lc1f1;->b:J",
+                "rootCommentId" to "Lc1f1;->c:J",
+                "oid" to "Lc1f1;->x:Ljava/lang/Long;",
+                "type" to "Lc1f1;->y:Ljava/lang/Integer;",
+                "entryTitle" to "Lv0f1;->a:Ljava/lang/String;",
+                "entryIcon" to "Lv0f1;->b:Landroidx/compose/ui/graphics/painter/Painter;",
+                "panel" to "Lkntr/common/comment/common/ui/moremenu/j;->a(ILandroidx/compose/runtime/Composer;Landroidx/compose/ui/Modifier;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V",
+                "sheet" to "Lkntr/common/comment/common/ui/moremenu/k;->f(ILandroidx/compose/runtime/Composer;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V",
+                "bubble" to "Lkntr/common/comment/common/ui/moremenu/MoreMenuBubbleKt;->c(Ljava/util/List;Landroidx/compose/ui/unit/IntRect;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V",
+            ), members.filterKeys { it != "menu" }.mapValues { it.value.descriptor })
+        }
+    }
+
+    @Test
+    fun locatesNewShareIn919() {
+        val apk = System.getenv("BILI_NEW_SHARE_APK")
+        val library = System.getenv("DEXKIT_HOST_LIBRARY")
+        assumeTrue("Requires the 9.19.0 APK and a host DexKit JNI library", apk != null && library != null)
+        System.load(library!!)
+        DexKitBridge.create(apk!!).use { bridge ->
+            assertEquals("Lez52;->a()Z", locateBiliNewShareEnabled(bridge).descriptor)
+            assertEquals(mapOf(
+                "engine" to "Lkntr/common/share/core/ShareEngine;->a(Lwwe;Luwe;ZLkntr/common/share/core/model/ShareLocalContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;",
+                "contentProvider" to "Lj162;->a(Lwwe;)Luwe;",
+                "providerField" to "Lj162;->a:Lq162;",
+                "findFactory" to "Lq162;->a(Lwwe;)Lkotlin/jvm/functions/Function0;",
+                "baseInfoTitle" to "La062;->a:Ljava/lang/String;",
+                "baseInfoContent" to "La062;->b:Ljava/lang/String;",
+                "baseInfoLink" to "La062;->c:Ljava/lang/String;",
+                "copyText" to "Ldr10;->g:Ljava/lang/String;",
+            ), locateBiliNewShare(bridge).mapValues { it.value.descriptor })
+        }
+    }
+
+    @Test
     fun locatesBothPlayerImplementationsIn917() {
         val apk = System.getenv("BILI_917_APK")
         val library = System.getenv("DEXKIT_HOST_LIBRARY")

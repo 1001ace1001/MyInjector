@@ -103,6 +103,9 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
             "emojiStickerMenu" ->
                 settings.emojiStickerMenu = v
 
+            "refreshStickerPacks" ->
+                settings.refreshStickerPacks = v
+
             "useSystemEmoji" ->
                 settings.useSystemEmoji = v
 
@@ -111,6 +114,9 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
 
             "fixHasAppToOpen" ->
                 settings.fixHasAppToOpen = v
+
+            "fixAccessibilityNodeClassName" ->
+                settings.fixAccessibilityNodeClassName = v
 
             "longClickMention" ->
                 settings.longClickMention = v
@@ -242,9 +248,9 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
                     "允许在禁止复制的群聊复制和保存内容，并仍然阻止转发（因为不可能成功）"
                 )
                 toggle(
-                    "阻止切换频道",
+                    "阻止上拉切换频道或话题",
                     "prohibitChannelSwitching",
-                    "阻止在频道底部上拉时切换到其他频道"
+                    "阻止在消息列表底部上拉时切换到其他频道或群聊话题"
                 )
                 toggle(
                     "消息编辑框禁用语音或相机按钮",
@@ -349,6 +355,11 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
 
             group("Emoji 和 Sticker") {
                 toggle(
+                    "打开贴纸包时刷新",
+                    "refreshStickerPacks",
+                    "每次打开贴纸包或自定义 Emoji 包弹窗时从服务器获取内容，需要联网"
+                )
+                toggle(
                     "自定义 emoji 映射",
                     "customEmojiMapping",
                 )
@@ -390,6 +401,11 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
             }
 
             group("其他") {
+                toggle(
+                    "修复无障碍节点类名",
+                    "fixAccessibilityNodeClassName",
+                    "默认开启，为缺少类名的节点补上类名，避免 fooView 取词失败；即时生效"
+                )
                 toggle(
                     "打开关联频道",
                     "addSubItemChannel",
@@ -473,6 +489,11 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
     override fun loadSetting(setting: SettingItem) {
 
         when (setting.key) {
+            "fixAccessibilityNodeClassName" -> (setting as ToggleSetting).isChecked =
+                TelegramHandler.settings.run {
+                    !hasFixAccessibilityNodeClassName() || fixAccessibilityNodeClassName
+                }
+
             "enabled" -> (setting as ToggleSetting).isChecked =
                 !TelegramHandler.settings.disabled
 
@@ -538,6 +559,9 @@ class TgSettingsDialog(context: Context) : SettingDialog(context) {
 
             "emojiStickerMenu" -> (setting as ToggleSetting).isChecked =
                 TelegramHandler.settings.emojiStickerMenu
+
+            "refreshStickerPacks" -> (setting as ToggleSetting).isChecked =
+                TelegramHandler.settings.refreshStickerPacks
 
             "useSystemEmoji" -> (setting as ToggleSetting).isChecked =
                 TelegramHandler.settings.useSystemEmoji
@@ -827,6 +851,8 @@ class Settings : IHook() {
                     declaredClass(uItemOfFactory.className)
                     modifiers(Modifier.STATIC)
                     paramTypes("java.lang.CharSequence")
+                    // VIEW_TYPE_SHADOW is 7. asHeader has the same parameter type.
+                    usingNumbers(7)
                 }
             }.single().toObfsInfo()
         }

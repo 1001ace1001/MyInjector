@@ -55,4 +55,8 @@ message TelegramSettings {
   optional string customDialogsTitleText = 46;
   optional bool ignoreChatRestriction = 47;
   optional bool preciseJoinTime = 48;
+  // 保留 fork 已发布的字段编号，避免将旧开关值读成上游新增开关。
+  optional bool refreshStickerPacks = 49;
+  // 未设置时默认启用，保留旧版本行为。
+  optional bool fixAccessibilityNodeClassName = 50;
 }
