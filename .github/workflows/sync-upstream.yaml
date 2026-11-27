@@ -194,6 +194,9 @@ jobs:
               echo "编译验证中……"
               if ! ./gradlew --no-daemon assembleRelease > /tmp/build.log 2>&1; then
                 echo "::error::分支 $b 合并后编译失败，已放弃本次合并（未推送）"
+                # 日志和摘要都保留诊断，便于从 Actions 日志直接定位编译错误。
+                grep -nE '^e: |^error:|^> Task .* FAILED' /tmp/build.log || true
+                tail -n 80 /tmp/build.log
                 failed+="$b "
                 {
                   echo "### \`$b\`"

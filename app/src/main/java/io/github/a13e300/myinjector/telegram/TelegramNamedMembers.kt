@@ -31,9 +31,20 @@ internal fun namedProfileBlur(bridge: DexKitBridge): Map<String, String>? {
         field("topProfileActivity", top, "this\$0")
         field("overlaysProfileActivity", overlays, "this\$0")
         for (key in listOf("bottomOverlayRect", "bottomOverlayGradient")) field(key, overlays)
-        field("blurActionsView", blur, "actionsView")
+        val blurFields = bridge.getClassData(blur)!!.fields
+        members["blurActionsView"] = blurFields.singleOrNull { it.name == "actionsView" }?.descriptor.orEmpty()
         field("blurGalleryView", blur, "view")
-        field("blurMusicView", blur, "musicView")
+        members["blurMusicView"] = blurFields.singleOrNull { it.name == "musicView" }?.descriptor.orEmpty()
+        // 新版资料页的音乐视图归 ProfileActivity 所有，不再挂在画廊模糊视图上。
+        val music = "org.telegram.ui.Components.ProfileMusicView"
+        members["profileMusicView"] = bridge.getClassData(pa)!!.fields.singleOrNull {
+            it.name == "musicView" && it.typeName == music
+        }?.descriptor.orEmpty()
+        val factory = "org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory"
+        if (members.getValue("blurActionsView").isEmpty() && members.getValue("blurMusicView").isEmpty()) {
+            members["actionsSetGlassFactory"] = telegramNamedMethod(bridge, actions, "setGlassFactory", factory)?.descriptor.orEmpty()
+            members["musicSetGlassFactory"] = telegramNamedMethod(bridge, music, "setGlassFactory", factory)?.descriptor.orEmpty()
+        }
         field("actionsPaint", actions, "paint")
         field("actionsColor", actions, "color")
         field("actionsHasColorById", actions, "hasColorById")
@@ -52,7 +63,7 @@ internal fun namedProfileBlur(bridge: DexKitBridge): Map<String, String>? {
         method("needLayout", pa, "needLayout", "boolean")
         method("fixAvatarImageInCenter", pa, "fixAvatarImageInCenter")
         method("dpf2", "org.telegram.messenger.AndroidUtilities", "dpf2", "float")
-        method("musicDrawingBlur", "org.telegram.ui.Components.ProfileMusicView", "drawingBlur", "boolean")
+        members["musicDrawingBlur"] = telegramNamedMethod(bridge, music, "drawingBlur", "boolean")?.descriptor.orEmpty()
         members["blurSuggestionView"] = ""
         members["suggestionDrawingBlur"] = ""
     }.members

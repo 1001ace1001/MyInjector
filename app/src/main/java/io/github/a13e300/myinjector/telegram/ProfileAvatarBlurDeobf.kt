@@ -84,7 +84,8 @@ private fun blurCode(bridge: DexKitBridge, method: MethodData): BlurCode {
 
 private fun findProfileAvatarBlur(bridge: DexKitBridge, baseFragment: String): Map<String, String> {
     namedProfileBlur(bridge)?.let {
-        return it + findProfileMusicMembers(bridge, bridge.getFieldData(it.getValue("blurMusicView")))
+        val music = it.getValue("blurMusicView").ifEmpty { it.getValue("profileMusicView") }
+        return it + findProfileMusicMembers(bridge, music.takeIf(String::isNotEmpty)?.let { bridge.getFieldData(it) })
     }
     val found = linkedMapOf<String, String>()
     fun save(key: String, method: MethodData?) {
@@ -371,6 +372,8 @@ internal fun profileAvatarBlurMembers(creator: ObfsTableCreator): Map<String, Ob
         "playProfileAnimation",
         "dpf2",
         "blurMusicView",
+        "actionsSetGlassFactory",
+        "musicSetGlassFactory",
         "blurSuggestionView",
         "musicDrawingBlur",
         "musicOnDraw",
@@ -379,8 +382,8 @@ internal fun profileAvatarBlurMembers(creator: ObfsTableCreator): Map<String, Ob
         "suggestionDrawingBlur",
     )
     return keys.associateWith { key ->
-        creator.create("DisableProfileAvatarBlur_$key") { bridge ->
-            val descriptor = found.getValue(key)
+        creator.create("DisableProfileAvatarBlur_v2_$key") { bridge ->
+            val descriptor = found[key].orEmpty()
             when {
                 descriptor.isEmpty() -> ObfsInfo("", "")
                 key == "galleryClass" -> ObfsInfo(descriptor, "")

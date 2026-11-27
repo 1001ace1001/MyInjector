@@ -246,6 +246,13 @@ class DisableProfileAvatarBlur : MyDynHook("disableProfileAvatarBlur") {
          */
         if (isExteragram) {
             hookExteragramBlurDraw()
+            // 新版按钮和音乐卡片独立使用玻璃背景，绕过画廊绘制已无法关闭它们的模糊。
+            // 只让这两个控件使用原生画笔回退，不影响顶栏和菜单的玻璃效果。
+            for (key in listOf("actionsSetGlassFactory", "musicSetGlassFactory")) {
+                memberMethods[key]?.hookBefore(cond = ::isEnabled) { param ->
+                    param.args[0] = null
+                }
+            }
         } else {
             memberMethods.getValue("blurDraw").hookNopIf(::isEnabled)
         }
@@ -318,7 +325,8 @@ class DisableProfileAvatarBlur : MyDynHook("disableProfileAvatarBlur") {
                     return@hookAllCAfter
                 }
 
-                (param.thisObject as View).setPadding(0, 0, 0, 0)
+                val gallery = param.thisObject as View
+                gallery.setPadding(gallery.paddingLeft, gallery.paddingTop, gallery.paddingRight, 0)
             }
         // 新版 ProfileGalleryBlurView.setSize 会把 actions 高度重新设为画廊底部 padding，
         // 模糊被禁用后这段区域只剩 TopView 黑底，需要再次清零。
@@ -330,7 +338,7 @@ class DisableProfileAvatarBlur : MyDynHook("disableProfileAvatarBlur") {
             val gallery = memberFields["blurGalleryView"]?.get(param.thisObject) as? View
                 ?: return@hookAfter
             if (gallery.paddingBottom != 0) {
-                gallery.setPadding(0, 0, 0, 0)
+                gallery.setPadding(gallery.paddingLeft, gallery.paddingTop, gallery.paddingRight, 0)
             }
         }
 
