@@ -4,6 +4,7 @@ import io.github.a13e300.myinjector.arch.ObfsInfo
 import io.github.a13e300.myinjector.arch.toObfsInfo
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.FieldUsingType
+import java.lang.reflect.Modifier
 
 internal fun locateDouyinEmojiDetail(bridge: DexKitBridge): ObfsInfo = bridge.findMethod {
     matcher {
@@ -26,3 +27,103 @@ internal fun locateDouyinImageDownload(bridge: DexKitBridge, downloadField: Stri
             it.field.name == downloadField
     }
 }.toObfsInfo()
+
+internal fun locateDouyinCopyLink(bridge: DexKitBridge): ObfsInfo = bridge.findMethod {
+    matcher {
+        name("execute")
+        paramTypes("android.content.Context", "com.ss.android.ugc.aweme.sharer.ui.SharePackage")
+        returnType("void")
+        usingEqStrings("LinkSharePlatformAction", "source_url_empty")
+    }
+}.single().toObfsInfo()
+
+internal fun locateDouyinShareAweme(bridge: DexKitBridge): ObfsInfo = bridge.findMethod {
+    matcher {
+        declaredClass("com.ss.android.ugc.aweme.feed.share.VideoShareLinkParams")
+        paramTypes("com.ss.android.ugc.aweme.sharer.ui.SharePackage")
+        returnType("java.lang.String")
+    }
+}.flatMap { it.usingFields }.filter {
+    it.usingType == FieldUsingType.Read &&
+        it.field.typeName == "com.ss.android.ugc.aweme.feed.model.Aweme"
+}.distinctBy { it.field.descriptor }.single().field.toObfsInfo()
+
+internal fun locateDouyinPhotoCaption(bridge: DexKitBridge): Map<String, ObfsInfo> {
+    val title = bridge.findMethod {
+        matcher {
+            declaredClass("com.bytedance.ies.ugc.aweme.photos.detail.flow.card.photos.extras.caption.TitleTextPresenter")
+        }
+    }.flatMap { it.invokes }.filter {
+        Modifier.isStatic(it.modifiers) && it.returnTypeName == "java.lang.String" &&
+            it.paramTypeNames == listOf("com.ss.android.ugc.aweme.feed.model.Aweme")
+    }.distinctBy { it.descriptor }.single()
+    val body = bridge.findMethod {
+        matcher {
+            declaredClass("com.bytedance.ies.ugc.aweme.photos.detail.flow.card.photos.extras.caption.TitleDescTextPresenter")
+        }
+    }.flatMap { it.invokes }.filter {
+        it.className == title.className && it.descriptor != title.descriptor &&
+            Modifier.isStatic(it.modifiers) && it.returnTypeName == "java.lang.String" &&
+            it.paramTypeNames == title.paramTypeNames
+    }.distinctBy { it.descriptor }.single()
+    return mapOf("title" to title.toObfsInfo(), "body" to body.toObfsInfo())
+}
+
+internal fun locateDouyinDownloadPermission(bridge: DexKitBridge): ObfsInfo = bridge.findMethod {
+    matcher {
+        declaredClass("com.ss.android.ugc.aweme.spi.ConsumerPermissionServiceImp")
+        paramTypes("com.ss.android.ugc.aweme.feed.model.Aweme")
+        usingEqStrings("下载通用场景")
+    }
+}.single().toObfsInfo()
+
+internal fun locateDouyinOriginalDownload(bridge: DexKitBridge): Map<String, ObfsInfo> {
+    val gallery = bridge.findMethod {
+        matcher { usingEqStrings("GalleryShareHelper_<init>_mHandler") }
+    }.single().declaredClass!!
+    val start = gallery.methods.single {
+        it.returnTypeName == "void" && it.paramTypeNames == listOf(
+            "com.ss.android.ugc.aweme.feed.model.Aweme", "java.lang.String")
+    }
+    val setup = start.invokes.single {
+        it.isConstructor && it.paramTypeNames == listOf(gallery.name,
+            "com.ss.android.ugc.aweme.feed.model.Aweme", "java.lang.String")
+    }.declaredClass!!.methods.single {
+        it.returnTypeName == "void" && it.paramTypeNames == listOf("boolean")
+    }
+    val play = setup.invokes.distinctBy { it.descriptor }.single {
+        it.className == "com.ss.android.ugc.aweme.feed.model.Video" &&
+            it.paramTypeNames.isEmpty() &&
+            it.returnTypeName == "com.ss.android.ugc.aweme.feed.model.VideoUrlModel"
+    }
+    val process = bridge.findMethod {
+        matcher { usingEqStrings("WaterMarkComposer download filePath size == 0: ") }
+    }.single()
+    val flags = process.usingFields.filter {
+        it.usingType == FieldUsingType.Read && it.field.className == gallery.name &&
+            it.field.typeName == "boolean"
+    }.distinctBy { it.field.descriptor }.map { it.field }
+    check(flags.size == 3) { "Unexpected Douyin watermark flags: $flags" }
+    val success = gallery.methods.single { method ->
+        method.returnTypeName == "void" && method.paramTypeNames == listOf("java.lang.Boolean") &&
+            method.invokes.any {
+                it.className == "com.ss.android.ugc.aweme.video.FileHelper" &&
+                    it.paramTypeNames == listOf("java.lang.String") && it.returnTypeName == "boolean"
+            }
+    }
+    val photos = bridge.findMethod {
+        matcher { usingEqStrings("SerialScheduler_<init>_mHandler") }
+    }.single().declaredClass!!.methods.single {
+        it.returnTypeName == "void" && it.paramTypeNames.size == 5 &&
+            it.paramTypeNames.take(2) == listOf("android.content.Context", "java.util.List") &&
+            it.paramTypeNames.last() == "com.ss.android.ugc.aweme.feed.model.Aweme"
+    }
+    return buildMap {
+        put("videoSetup", setup.toObfsInfo())
+        put("videoPlay", play.toObfsInfo())
+        put("videoProcess", process.toObfsInfo())
+        put("videoSuccess", success.toObfsInfo())
+        put("photoDownload", photos.toObfsInfo())
+        flags.forEachIndexed { index, flag -> put("watermark$index", flag.toObfsInfo()) }
+    }
+}
