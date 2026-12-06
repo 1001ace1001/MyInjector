@@ -77,6 +77,33 @@ internal fun locateDouyinDownloadPermission(bridge: DexKitBridge): ObfsInfo = br
     }
 }.single().toObfsInfo()
 
+internal fun locateDouyinDownloadAction(bridge: DexKitBridge): ObfsInfo = bridge.findMethod {
+    matcher {
+        name("execute")
+        paramTypes("android.content.Context", "com.ss.android.ugc.aweme.sharer.ui.SharePackage")
+        returnType("void")
+        usingEqStrings("DownloadAction", "downloadAction hidden but invoke ")
+    }
+}.single().toObfsInfo()
+
+internal fun locateDouyinRealDownload(bridge: DexKitBridge, actionClass: String): ObfsInfo = bridge.findMethod {
+    matcher {
+        declaredClass(actionClass)
+        paramTypes("com.ss.android.ugc.aweme.sharer.ui.SharePackage")
+        returnType("void")
+        usingEqStrings("realDownload")
+    }
+}.single().toObfsInfo()
+
+internal fun locateDouyinDownloadStatusResult(bridge: DexKitBridge): ObfsInfo = bridge.findMethod {
+    matcher {
+        name("accept")
+        paramTypes("java.lang.Object")
+        returnType("void")
+        usingEqStrings("download_test", "resp status", "该视频已删除")
+    }
+}.single().toObfsInfo()
+
 internal fun locateDouyinOriginalDownload(bridge: DexKitBridge): Map<String, ObfsInfo> {
     val gallery = bridge.findMethod {
         matcher { usingEqStrings("GalleryShareHelper_<init>_mHandler") }
@@ -112,7 +139,8 @@ internal fun locateDouyinOriginalDownload(bridge: DexKitBridge): Map<String, Obf
             }
     }
     val photos = bridge.findMethod {
-        matcher { usingEqStrings("SerialScheduler_<init>_mHandler") }
+        // 41.4 把调度器构造代码内联到了外部 Runnable，取消任务的方法仍在调度器内。
+        matcher { usingEqStrings("the running multi pic task is canceled, cur duration is ") }
     }.single().declaredClass!!.methods.single {
         it.returnTypeName == "void" && it.paramTypeNames.size == 5 &&
             it.paramTypeNames.take(2) == listOf("android.content.Context", "java.util.List") &&
