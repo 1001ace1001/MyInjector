@@ -44,6 +44,7 @@ object TelegramHandler : DynHookManager<TelegramSettings>() {
         }
 
         subHook(Settings())
+        subHook(RestoreOldBottomBar())
         subHook(ContactPermission())
         subHook(AutoCheckDeleteMessageOption())
         subHook(CustomEmojiMapping)
@@ -59,6 +60,7 @@ object TelegramHandler : DynHookManager<TelegramSettings>() {
         subHook(ShowMsgId())
         subHook(ProhibitChannelSwitching())
         subHook(UseSystemEmoji())
+        subHook(LockEmojiPanel())
         subHook(AntiAntiCopy())
         subHook(ShowExactLastSeenTime())
         subHook(ChannelDetailNumbers())

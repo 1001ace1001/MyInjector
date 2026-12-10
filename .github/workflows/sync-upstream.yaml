@@ -160,13 +160,22 @@ jobs:
             if ! git merge --no-edit -m "chore(sync): 合并上游 ${UPSTREAM_REPO}@${UPSTREAM_REF} 到 ${b}" \
                  "upstream/${UPSTREAM_REF}"; then
               conflicts=$(git diff --name-only --diff-filter=U | paste -sd, -)
+              proto_conflicts=$(git diff --name-only --diff-filter=U -- '*.proto')
               git merge --abort
-              if [ "$CONFLICT_POLICY" = 'fail' ]; then
-                echo "::error::分支 $b 合并冲突（策略 fail）：${conflicts}"
+              if [ -n "$proto_conflicts" ]; then
+                # Protobuf 字段编号是持久化格式的一部分，不能按 ours/theirs 自动取舍。
+                reason='Protobuf 冲突，须人工保留已发布的字段编号并合并新增定义'
+              elif [ "$CONFLICT_POLICY" = 'fail' ]; then
+                reason='策略 fail'
+              else
+                reason=''
+              fi
+              if [ -n "$reason" ]; then
+                echo "::error::分支 $b 合并冲突（${reason}）：${conflicts}"
                 failed+="$b "
                 {
                   echo "### \`$b\`"
-                  echo "- 状态：**合并冲突，已中止**（策略 fail，未推送）"
+                  echo "- 状态：**合并冲突，已中止**（${reason}，未推送）"
                   echo "- 冲突文件：\`${conflicts//,/\`、\`}\`"
                   echo
                 } >> /tmp/summary.md

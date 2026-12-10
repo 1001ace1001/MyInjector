@@ -59,4 +59,7 @@ message TelegramSettings {
   optional bool refreshStickerPacks = 49;
   // 未设置时默认启用，保留旧版本行为。
   optional bool fixAccessibilityNodeClassName = 50;
+  // 上游的 44–46 在 fork 中已有已发布的字段，必须保留其含义。
+  optional bool restoreOldBottomBar = 51;
+  optional bool lockEmojiPanel = 52;
 }
