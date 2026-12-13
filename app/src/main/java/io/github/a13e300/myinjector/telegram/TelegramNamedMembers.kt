@@ -34,14 +34,14 @@ internal fun namedProfileBlur(bridge: DexKitBridge): Map<String, String>? {
         val blurFields = bridge.getClassData(blur)!!.fields
         members["blurActionsView"] = blurFields.singleOrNull { it.name == "actionsView" }?.descriptor.orEmpty()
         field("blurGalleryView", blur, "view")
-        members["blurMusicView"] = blurFields.singleOrNull { it.name == "musicView" }?.descriptor.orEmpty()
-        // 新版资料页的音乐视图归 ProfileActivity 所有，不再挂在画廊模糊视图上。
         val music = "org.telegram.ui.Components.ProfileMusicView"
-        members["profileMusicView"] = bridge.getClassData(pa)!!.fields.singleOrNull {
+        val legacyMusic = blurFields.singleOrNull { it.name == "musicView" && it.typeName == music }
+        // 与上游样式逻辑共用同一个描述符；运行时按字段声明类选取接收对象。
+        members["blurMusicView"] = (legacyMusic ?: bridge.getClassData(pa)!!.fields.singleOrNull {
             it.name == "musicView" && it.typeName == music
-        }?.descriptor.orEmpty()
+        })?.descriptor.orEmpty()
         val factory = "org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory"
-        if (members.getValue("blurActionsView").isEmpty() && members.getValue("blurMusicView").isEmpty()) {
+        if (members.getValue("blurActionsView").isEmpty() && legacyMusic == null) {
             members["actionsSetGlassFactory"] = telegramNamedMethod(bridge, actions, "setGlassFactory", factory)?.descriptor.orEmpty()
             members["musicSetGlassFactory"] = telegramNamedMethod(bridge, music, "setGlassFactory", factory)?.descriptor.orEmpty()
         }
@@ -53,7 +53,9 @@ internal fun namedProfileBlur(bridge: DexKitBridge): Map<String, String>? {
         method("blurSetSize", blur, "setSize", "int")
         method("topSetBackgroundColor", top, "setBackgroundColor", "int")
         method("topUpdateBackgroundPaint", top, "updateBackgroundPaint")
+        method("topDraw", top, "onDraw", "android.graphics.Canvas")
         method("actionsCreateColorShader", actions, "createColorShader")
+        method("actionsSetParentExpanded", actions, "setParentExpanded", "float")
         // 新版 setActionsColor 多出文字颜色参数；使用现有字段／shader 路径，保留原文字色。
         members["actionsSetActionsColor"] = ""
         method("updateExtraViews", pa, "updateExtraViews", "float")

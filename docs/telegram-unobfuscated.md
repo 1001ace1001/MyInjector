@@ -411,3 +411,121 @@ Telegram 13.4.4 的 HTML 粘贴入口为
 新增 7 项单元测试，覆盖嵌套格式、属性保留、实体解码、跳过已有 emoji、无匹配、纯文本、选包及未闭合 HTML 标签。
 测试全部通过，debug、release 构建通过，已执行 `installDebug`，用户已在设备上验收通过。
 检查文件位于 `~/Documents/Codex/scratch/MyInjectorPriv/emoji-mapping-html/`。
+
+## 引用内不解析 Markdown
+
+在“更改默认行为”分组增加独立开关 `literalQuoteMarkdown`，默认关闭，配置编号为 47。
+启用后，原生 QuoteSpan 覆盖范围内的反引号、星号、下划线、波浪号和竖线按普通文字发送，
+保留引用和已经通过 HTML 或格式菜单添加的文字样式、链接、自定义 emoji。
+引用外沿用 Telegram 的 Markdown 解析。手动引用、分享粘贴的引用和已还原的引用草稿均适用。
+
+Hook `MediaDataController.getEntities(CharSequence[], boolean, boolean)` 的 Markdown 解析入口，
+复制带 Span 的输入，并用当前文本及链接目标中未出现的等长字符临时替换引用内的标记。
+解析结束后还原消息文字和 URL 实体的链接目标，保留 Telegram 计算的 UTF-16 范围。
+自动 URL 识别仍可识别临时文字；已有链接目标也不会被误还原。
+只处理本次调用的副本，不修改输入框或保存额外草稿信息；即使解析抛出异常或开关被关闭，也执行还原。
+
+原生解析依据为 [MediaDataController.java:7373](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java#L7373)。
+QuoteSpan 会被 [QuoteSpan.java:683](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/Components/QuoteSpan.java#L683)
+的输入文本复制保留，发送时再转换为引用实体，因此无需在分享 HTML 中增加来源标记。
+
+官方 13.4.4、13.3.1、13.2.2、13.1.1、NaGram 12.10.3、exteraGram 13.0.3 的定位检查均通过，
+13.4.4 全量静态检查 47 项通过。新增单元测试覆盖标记保护、多引用、Unicode、位置变化及隐藏链接目标。
+8 项单元测试全部通过，debug、release 构建通过，已执行 `installDebug` 并在设备上开启本功能。
+设备最小测试复用本功能的保护代码和 Telegram 源码中的解析方法，验证完整引用、已有样式与 emoji 范围、
+引用外的代码和粗斜体转换，以及自动 URL 识别和链接还原。用户已在设备上验收，确认功能正常。
+检查文件位于 `~/Documents/Codex/scratch/MyInjectorPriv/literal-quote-markdown/`。
+
+## Telegram 13.4.6 资料页适配
+
+从设备提取官方 13.4.6（74211）的 base 和两个 split APK，并保存初始化日志。
+默认隐藏电话号码失败于 `ThemeKeySwitch2TrackChecked`，资料页 ID 与 DC 共用的行适配失败于 `viewType` 定位。
+
+颜色获取方法在此版本也被改名。隐藏电话号码改为跟踪礼物图标加载到 `PorterDuffColorFilter` 构造之间的
+单参数颜色调用，取得其主题键字段，避免依赖 `getThemedColor` 方法名。
+同时缓存该调用的方法描述符，隐藏号码图标渲染时使用反射方法调用，适配实际渲染路径中的同一处改名。
+当前绑定方法为 `xo8.t(a59, int)`，颜色获取为 `ProfileActivity.i2(int)`，主题键为 `hjb.V6`。
+
+资料页适配器同时包含 `d(int)` 和 `F(int)`，两者都返回 int，分别用于行类型和颜色获取。
+原规则只检查签名，因而无法唯一定位。现在要求候选方法读取 ProfileActivity 的 int 行字段，
+当前正确定位为 `xo8.d(int)`；ID 和 DC 的行插入及数据读取逻辑沿用原实现。
+
+三项功能在官方 13.4.6、13.4.4、13.3.1、13.2.2、13.1.1、NaGram 12.10.3、exteraGram 13.0.3 上均通过静态回归，
+13.4.6 全量静态检查 47 项通过。APK、日志及检查文件位于
+`~/Documents/Codex/scratch/MyInjectorPriv/telegram-13.4.6-profile/`。
+debug、release 构建通过。`installDebug` 的 ADB 上传卡住，改经 shell 上传 APK 并校验 SHA-256 后，
+通过 `pm install -r` 完成更新。用户已在设备上验收，确认目前无异常。
+冷启动 Telegram 后，初始化日志无 Hook 错误及崩溃。
+
+## 2026-12-05 第三方构建适配
+
+用户提供的 exteraGram 和 AyuGram 均为 13.4.4（74075）。CI release mapping 的 ID 与导出错误日志一致，
+两份 APK 均可复现头像模糊和自定义地图位置的定位失败。
+
+未混淆版 `LocationActivity` 同时保留 `positionMarker(Location)` 和 `lambda$startLocationUpdates$41(Location)`。
+原来的单参数签名查询匹配两者，现优先按 `positionMarker` 的完整名称和参数定位，混淆版沿用已有规则。
+
+新版 `ProfileGalleryBlurView` 不再包含 `actionsView` 和 `musicView`，`ProfileMusicView.drawingBlur(boolean)` 也已删除。
+具名定位将模糊视图中的 actions 字段和旧 drawingBlur 方法视为可选，音乐视图从 ProfileActivity 获取，
+继续使用已有的音乐卡片 onDraw、背景画笔和展开进度定位。
+exteraGram 的模糊绘制回调仅在字段所属类型匹配时读取字段，避免对模糊视图读取属于 ProfileActivity 的音乐字段。
+新结构的音乐背景仍由音乐视图自身的绘制 Hook 处理，actions 样式沿用现有的资料页绘制处理。
+
+两个新 APK 及官方 13.4.6、13.4.4、13.3.1、13.2.2、13.1.1、NaGram 12.10.3、旧 exteraGram 13.0.3，
+共 9 个 APK 的两项检查全部通过。debug、release 构建通过，用户已验收并确认修复无异常。
+调试版已校验并安装，按用户要求未主动重启 Telegram。
+分析、还原调用栈和检查结果位于 `~/Documents/Codex/scratch/MyInjectorPriv/telegram-third-party-20261205/`。
+
+## 头像展开后的列表背景
+
+启用“禁用资料头像模糊”且未启用“扩展头像显示范围到操作按钮下”时，
+头像展开后，按钮区使用没有个性化头像配色时的默认主题样式。
+通过 ProfileActivity 的资源提供器读取 windowBackgroundGray 和 windowBackgroundWhite，
+分别作为列表背景和按钮卡片颜色，跟随浅色、深色和自定义主题。
+新版在资料页容器 drawChild 绘制按钮前补画背景，位置在头像和阴影之上、按钮之下。
+范围直接使用按钮当前的 y 坐标和 getActionsExtraHeight()，不依赖阴影视图缓存的高度，
+首次打开和从头像查看器返回时也不会被上层头像、阴影或个性化底色盖住。
+R8 会把容器与其他页面的类合并，hook 会核对实际资料页对象和按钮实例。
+旧版容器没有对应的 drawChild 覆盖时，保留 TopView 补画路径，
+原生头部高度在缩短头像阴影前记录，并把坐标转换到 TopView。
+缩短阴影时扣除 getActionsExtraHeight() 返回的完整高度，包括音乐或余额胶囊行，
+避免胶囊出现后按钮顶部仍留下灰色阴影。
+头像视图创建后还会随胶囊行高度更新底部 padding，解决首次加载用户资料后留白仍为旧高度的问题。
+
+按钮绘制期间临时替换颜色、渐变和玻璃背景入口，调用原生圆角卡片、文字与图标绘制，
+随后恢复字段和画笔。这样头像本身仍使用个性配色，按钮不会继续从头像的玻璃效果取色。
+按钮与音乐卡片的 parentExpanded 使用 0，使原生文字、图标对比度按实体背景计算。
+音乐卡片在原生设置颜色时替换参数，不在每帧绘制后还原颜色，避免不断触发重绘。
+余额胶囊通过音乐视图的 trailingView 找到，与音乐胶囊使用同一套绘制处理。
+胶囊绘制期间还会临时清除 hasProfileColor，余额图标按无个性化配色的资料页选择，
+绘制后恢复，收起头像仍使用原配色。
+旧版没有音乐按钮颜色设置入口时，保留原来的音乐卡片处理。
+启用扩展头像范围时沿用原来的头像浮层背景与文字处理。
+默认样式在 isPulledDown 为 true 或 currentExpandAnimatorValue 大于 0 时保持有效，
+避免收起动画先清除展开标志，导致按钮短暂恢复为黑色玻璃背景。
+样式切换会使按钮重新绘制，收起动画完全结束后恢复原生绘制。
+源码依据为 [ProfileActivity.java:1352](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java#L1352)、
+[ProfileActivity.java:4192](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java#L4192)
+及 [ProfileActionsView.java:375](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/Components/ProfileActionsView.java#L375)。
+
+检查文件位于 `~/Documents/Codex/scratch/MyInjectorPriv/profile-list-background-style/`。
+9 个 APK 的反混淆检查、debug 和 release 构建通过。
+设备通过真实 Paint/Canvas 验证默认卡片覆盖渐变、嵌套和异常时恢复画笔，以及背景边界和裁剪。
+已校验并安装调试版，未主动重启 Telegram，实际资料页效果已由用户验收。
+
+胶囊修正的源码依据为
+[ProfileActivity.java:6183](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java#L6183)、
+[ProfileMusicView.java:54](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/Components/ProfileMusicView.java#L54)
+和 [ProfileBalanceView.java:74](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/Components/ProfileBalanceView.java#L74)。
+检查文件位于 `~/Documents/Codex/scratch/MyInjectorPriv/profile-pills-style/`。
+9 个 APK 的检查通过，包括伴随胶囊字段、余额继承绘制方法和图标配色字段。
+debug、release 构建通过，调试版已校验并安装，未主动重启 Telegram。
+
+过渡修正参考 [ProfileActivity.java:5265](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java#L5265)、
+[ProfileGalleryView.java:276](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/Components/ProfileGalleryView.java#L276)
+及 [ProfileActivity.java:8870](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java#L8870)。
+检查文件位于 `~/Documents/Codex/scratch/MyInjectorPriv/profile-header-transitions/`。
+9 个 APK 的定位检查和 debug、release 构建通过。
+设备通过真实 View 验证胶囊高度晚到时更新 padding，且不重复请求布局；
+展开／收起状态、Paint/Canvas 的背景和恢复检查也通过。
+已校验并安装调试版，未主动重启 Telegram。用户已验收，目前未发现异常。
