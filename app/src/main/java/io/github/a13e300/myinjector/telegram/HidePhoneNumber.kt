@@ -205,7 +205,8 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
                 usingEqStrings("ProfileBirthdayTodayValueYear")
             } }.single().toObfsInfo()
         }
-        val code by lazy { scanTelegramDex(bridge, bridge.getMethodData(onBindViewHolder.descriptor)!!) }
+        val binding by lazy { bridge.getMethodData(onBindViewHolder.descriptor)!! }
+        val code by lazy { scanTelegramDex(bridge, binding) }
 
         fun row(resource: String): FieldData {
             val label = code.calls.first { call -> call.args.any { it.isResource(resource) } }
@@ -232,8 +233,27 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
                     it.args.singleOrNull()?.field?.typeName == "int"
             }
         }
-        creator.create("ThemeKeySwitch2TrackChecked") { giftColor.args.single()!!.field!!.toObfsInfo() }
-        creator.create("ProfileActivityGetThemedColor") { giftColor.method.toObfsInfo() }
+        // 新版的礼物图标改用合成包装方法，已不再直接调用单参数主题取色。
+        // 只在主题键和资料页取色方法都能精确定位时启用具名路径。
+        val namedTheme by lazy {
+            val key = bridge.getClassData("org.telegram.ui.ActionBar.Theme")?.fields?.singleOrNull {
+                it.name == "key_switch2TrackChecked" && it.typeName == "int" &&
+                    java.lang.reflect.Modifier.isStatic(it.modifiers)
+            }
+            val getter = telegramNamedMethod(bridge, "org.telegram.ui.ProfileActivity", "getContentColor", "int")?.takeIf {
+                it.returnTypeName == "int" && !java.lang.reflect.Modifier.isStatic(it.modifiers)
+            }
+            if (key != null && getter != null && binding.invokes.any {
+                it.className == getter.className && it.name == "-\$\$Nest\$mgetContentColor" &&
+                    it.paramTypeNames == listOf(getter.className, "int") && it.returnTypeName == "int"
+            }) key to getter else null
+        }
+        creator.create("ThemeKeySwitch2TrackChecked") {
+            (namedTheme?.first ?: giftColor.args.single()!!.field!!).toObfsInfo()
+        }
+        creator.create("ProfileActivityGetThemedColor") {
+            (namedTheme?.second ?: giftColor.method).toObfsInfo()
+        }
     }
 
     @SuppressLint("DiscouragedApi", "SetTextI18n")
