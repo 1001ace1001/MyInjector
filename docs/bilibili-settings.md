@@ -47,10 +47,12 @@ Release 编译通过，用户已验证设置入口可用。
 | copyCommentLink | 评论菜单复制直达链接或评论内容+链接，支持纯文本和 HTML | 下一次打开评论菜单 |
 | commentLinkInVideo | 视频评论链接在视频页内定位 | 下一次处理评论链接跳转 |
 | showCommentEmotePackageId | [评论表情弹窗显示包 ID](bilibili-comment-emote.md) | 下一次打开表情预览弹窗 |
-| showAv | 视频详情显示 AV 号 | 新页面或后续标题渲染 |
+| videoIdMode | [视频编号显示](bilibili-show-av.md)：AV/BV、AV、BV（宿主原样）；双编号分别可复制，兼容旧 showAv 配置 | 新页面或后续标题渲染 |
 | replaceStoryVideo | 替换竖版视频为普通详情页，关闭自动进入 Story | 下一次路由跳转或读取自动 Story 配置 |
 | viewSubtitles | 视频菜单查看字幕 | 下一次构建视频菜单 |
 | viewCover | 视频菜单查看封面 | 下一次构建视频菜单 |
+| unlockPlayLimit | [解除播放限制](bilibili-play-limit.md)，处理投屏、后台、小窗及听视频 | 后续播放响应或听视频操作 |
+| showOriginalPlayLimit | [在视频、番剧三点菜单查看原播放限制](bilibili-play-limit.md)，弹窗列出原因及受限场景，可独立使用 | 后续打开菜单；已打开的弹窗随当前分 P／剧集响应更新 |
 | openVideoInNewTask | 视频和图文详情、首页与关注信息流、底部推荐和视频搜索在新任务打开；竖屏视频走普通详情页 | 新图文页面或下一次构建对应菜单 |
 | newTaskBackgroundPlay | 独立任务视频切入 App 内其他任务后继续后台播放 | 后续跨页面回调，仍需开启宿主后台播放 |
 | purifySearch | 净化搜索页面，移除热搜、推荐及默认推荐词 | 后续加载搜索页、推荐或默认词；无需重启 |

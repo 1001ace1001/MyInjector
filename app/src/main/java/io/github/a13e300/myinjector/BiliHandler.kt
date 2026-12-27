@@ -8,6 +8,7 @@ import android.util.AtomicFile
 import io.github.a13e300.myinjector.arch.IHook
 import io.github.a13e300.myinjector.arch.ObfsTableCreator
 import io.github.a13e300.myinjector.arch.ObfsInfo
+import io.github.a13e300.myinjector.arch.deoptimize
 import io.github.a13e300.myinjector.arch.call
 import io.github.a13e300.myinjector.arch.getObjS
 import io.github.a13e300.myinjector.arch.hookAllCAfter
@@ -19,11 +20,18 @@ import io.github.a13e300.myinjector.arch.hook
 import io.github.a13e300.myinjector.bili.BiliCommentLink
 import io.github.a13e300.myinjector.bili.BiliCommentRoute
 import io.github.a13e300.myinjector.bili.BiliCommentEmote
+import io.github.a13e300.myinjector.bili.BiliPlayLimit
+import io.github.a13e300.myinjector.bili.BiliListenUnlock
+import io.github.a13e300.myinjector.bili.BiliRestrictionDialog
+import io.github.a13e300.myinjector.bili.BiliRestrictionMenu
+import io.github.a13e300.myinjector.bili.BiliPlayRestrictionStore
 import io.github.a13e300.myinjector.bili.biliCommentEmoteMembers
 import io.github.a13e300.myinjector.bili.BiliSubtitles
 import io.github.a13e300.myinjector.bili.BiliSubtitleToolbar
 import io.github.a13e300.myinjector.bili.BiliCover
 import io.github.a13e300.myinjector.bili.BiliAvHeadline
+import io.github.a13e300.myinjector.bili.BiliLegacyVideoId
+import io.github.a13e300.myinjector.bili.BiliVideoIdMode
 import io.github.a13e300.myinjector.bili.biliAvHeadlineMembers
 import io.github.a13e300.myinjector.bili.biliAvSelector
 import io.github.a13e300.myinjector.bili.BiliFeature
@@ -60,6 +68,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 class BiliHandler : IHook() {
     private val hooks = mutableListOf<Unhook>()
+    private val playRestrictions = BiliPlayRestrictionStore()
     private lateinit var configFile: AtomicFile
     @Volatile var settings = BiliHookConfig()
         private set
@@ -168,24 +177,45 @@ class BiliHandler : IHook() {
     }
 
     private fun hookShowAv(creator: ObfsTableCreator) {
+        val legacy = runCatching {
+            BiliLegacyVideoId(classLoader, { settings.videoIdMode },
+                { stage, error -> reportError(BiliFeature.SHOW_AV, stage, error) }).also { it.install(creator, hooks) }
+        }.onFailure { reportError(BiliFeature.SHOW_AV, "安装旧版双编号复制", it) }.getOrNull()
         listOf("com.bilibili.droid.BVCompat", "kntr.base.utils.compat.BVCompat").forEach { name ->
             runCatching {
                 val selector = biliAvSelector(findClass(name))
-                // 两个参数分别是已格式化的 AV 和 BV，直接选用宿主提供的 AV 文案。
+                // 双编号只在旧版标题构建范围内组合，避免改坏分享链接等选择器调用方。
                 hooks += selector.hookBefore { param ->
-                    if (settings.isEnabled(BiliFeature.SHOW_AV)) param.result = param.args[0]
+                    when (settings.videoIdMode) {
+                        BiliVideoIdMode.AV -> param.result = param.args[0]
+                        BiliVideoIdMode.BOTH -> legacy?.select(param.args[0] as String?, param.args[1] as String?)
+                            ?.let { param.result = it }
+                        BiliVideoIdMode.BV -> Unit
+                    }
                 }
                 logI("bili AV selector installed: $selector")
             }.onFailure { reportError(BiliFeature.SHOW_AV, "AV 选择器 ($name)", it) }
         }
         runCatching {
             val headline = BiliAvHeadline(classLoader, biliAvHeadlineMembers(creator))
+            // 标题内的 build 很短，清除调用方已编译的内联代码，保证元信息列表经过 Hook。
+            headline.render.deoptimize()
             hooks += headline.render.hook(before = { param ->
-                runCatching { headline.scope.enter(param.thisObject, settings.isEnabled(BiliFeature.SHOW_AV)) }
+                runCatching { headline.scope.enter(param.thisObject, settings.videoIdMode) }
                     .onFailure { reportError(BiliFeature.SHOW_AV, "读取新版视频 ID", it) }
             }, after = { headline.scope.leave() })
-            hooks += headline.item.hookBefore { param ->
+            hooks += headline.item.hook(before = { param ->
                 param.args[0] = headline.scope.text(param.args[0])
+            }, after = { param ->
+                if (param.throwable == null) runCatching {
+                    headline.scope.addAvItem(param.args[0], param.thisObject) { text ->
+                        headline.item.newInstance(*param.args.copyOf().apply { this[0] = text })
+                    }
+                }.onFailure { reportError(BiliFeature.SHOW_AV, "创建独立 AV 项", it) }
+            })
+            hooks += headline.build.hookAfter { param ->
+                if (param.throwable == null) runCatching { param.result = headline.scope.items(param.result) }
+                    .onFailure { reportError(BiliFeature.SHOW_AV, "插入独立 AV 项", it) }
             }
             logI("bili AV headline installed: ${headline.render}")
         }.onFailure { reportError(BiliFeature.SHOW_AV, "新版标题区显示 AV", it) }
@@ -263,7 +293,8 @@ class BiliHandler : IHook() {
     }
 
     private fun hookViewActions(creator: ObfsTableCreator) {
-        val features = listOf(BiliFeature.VIEW_SUBTITLES, BiliFeature.VIEW_COVER, BiliFeature.OPEN_VIDEO_IN_NEW_TASK)
+        val features = listOf(BiliFeature.VIEW_SUBTITLES, BiliFeature.VIEW_COVER,
+            BiliFeature.OPEN_VIDEO_IN_NEW_TASK, BiliFeature.SHOW_ORIGINAL_PLAY_LIMIT)
         val members = runCatching { biliSubtitleMembers(creator) }.onFailure { error ->
             features.forEach { reportError(it, "定位视频操作菜单", error) }
         }.getOrNull() ?: return
@@ -278,8 +309,16 @@ class BiliHandler : IHook() {
                 }
             }
         }.onFailure { reportError(BiliFeature.VIEW_COVER, "安装封面 Hook", it) }.getOrNull()
+        val restrictions = runCatching { BiliRestrictionDialog(classLoader, playRestrictions) }
+            .onFailure { reportError(BiliFeature.SHOW_ORIGINAL_PLAY_LIMIT, "创建播放限制弹窗", it) }.getOrNull()
+        if (restrictions != null) runCatching {
+            BiliRestrictionMenu(classLoader, members, restrictions,
+                { settings.isEnabled(BiliFeature.SHOW_ORIGINAL_PLAY_LIMIT) },
+                { stage, error -> reportError(BiliFeature.SHOW_ORIGINAL_PLAY_LIMIT, stage, error) })
+                .install(creator, hooks)
+        }.onFailure { reportError(BiliFeature.SHOW_ORIGINAL_PLAY_LIMIT, "安装新版播放限制菜单", it) }
         runCatching {
-            BiliSubtitleToolbar(classLoader, members, subtitles, cover,
+            BiliSubtitleToolbar(classLoader, members, subtitles, cover, restrictions,
                 { settings.isEnabled(it) }, ::reportError).install(hooks)
         }.onFailure { error -> features.forEach { reportError(it, "安装视频操作菜单", error) } }
     }
@@ -473,6 +512,17 @@ class BiliHandler : IHook() {
         }.onFailure { reportError(BiliFeature.NEW_TASK_BACKGROUND_PLAY, "安装独立任务后台播放 Hook", it) }
     }
 
+    private fun hookPlayLimit(creator: ObfsTableCreator) {
+        val enabled = { settings.isEnabled(BiliFeature.UNLOCK_PLAY_LIMIT) }
+        val error = { stage: String, error: Throwable -> reportError(BiliFeature.UNLOCK_PLAY_LIMIT, stage, error) }
+        val limit = BiliPlayLimit(classLoader, enabled, playRestrictions) { stage, failure ->
+            error(stage, failure)
+            reportError(BiliFeature.SHOW_ORIGINAL_PLAY_LIMIT, "播放限制数据/$stage", failure)
+        }
+        limit.install(creator, hooks)
+        BiliListenUnlock(limit.proto, enabled, error).install(hooks)
+    }
+
     override fun onHook() {
         readSettings()
         interfaceState = BiliInterfaceState(settings)
@@ -490,6 +540,7 @@ class BiliHandler : IHook() {
             BiliSearchPurify(classLoader, { settings.isEnabled(BiliFeature.PURIFY_SEARCH) },
                 { stage, error -> reportError(BiliFeature.PURIFY_SEARCH, stage, error) }).install(creator, hooks)
             hookNewTaskBackgroundPlay(creator)
+            hookPlayLimit(creator)
             BiliVideoCardTask(classLoader, { settings.isEnabled(BiliFeature.OPEN_VIDEO_IN_NEW_TASK) },
                 { stage, error -> reportError(BiliFeature.OPEN_VIDEO_IN_NEW_TASK, stage, error) })
                 .install(creator, hooks)
