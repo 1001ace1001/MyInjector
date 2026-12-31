@@ -23,6 +23,9 @@ internal class NotificationThemeIconHook : IHook() {
     private val descriptorSeen = AtomicBoolean()
     private val bitmapMiss = AtomicBoolean()
     private val bitmapUsed = AtomicBoolean()
+    private val lsposedSeen = AtomicBoolean()
+    private val lsposedBitmapMiss = AtomicBoolean()
+    private val lsposedBitmapUsed = AtomicBoolean()
     private val viewBound = AtomicBoolean()
     private val themedIcons = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Icon, Boolean>()))
     private val themedViews = Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>())
@@ -106,17 +109,29 @@ internal class NotificationThemeIconHook : IHook() {
                     val sbn = sbnField.get(notificationEntry) as? StatusBarNotification ?: return@safely
                     val notification = sbn.notification
                     if (param.args[1] == false && important.invoke(param.thisObject, notificationEntry) == true) return@safely
-                    // OS4 普通通知也可能已经返回位图。只保留 MIUI 专用定制和快应用图标，
-                    // 不用 Icon 的对象身份判断普通通知是否需要向主题服务取图。
-                    if (notification.extras?.containsKey("miui.appIcon") == true ||
-                        isHybrid.invoke(null, sbn) == true) return@safely
                     val originalIcon = iconField.get(original) as? Icon ?: return@safely
-                    val pkg = sbn.packageName
-                    if (pkg.isNullOrEmpty() || pkg == "android" || sbn.opPkg == "android" ||
-                        testPolicy?.invoke(null, pkg) == true) return@safely
-                    val target = targetPackage.invoke(null, notification) as? CharSequence
-                    val iconPackage = if (!target.isNullOrEmpty() &&
-                        canSubstitute.invoke(settingsInstance.get(null), pkg) == true) target.toString() else pkg
+                    val pkg = sbn.packageName ?: return@safely
+                    val opPkg = sbn.opPkg
+                    // 守护进程以系统身份发布状态通知，而主题图标属于管理器包名。
+                    // 只特判日志中确认的系统通知，不改变其他 android 通知的图标。
+                    val lsposedStatus = pkg == "android" && opPkg == "android" && sbn.uid == 1000 &&
+                        notification.channelId == "lsposed_status" && sbn.id == 2000
+                    val iconPackage = if (lsposedStatus) {
+                        if (lsposedSeen.compareAndSet(false, true)) {
+                            logI("notification theme icon: LSPosed status matched, original type=${originalIcon.type}")
+                        }
+                        "org.lsposed.manager"
+                    } else {
+                        if (pkg.isEmpty() || pkg == "android" || opPkg == "android" ||
+                            testPolicy?.invoke(null, pkg) == true) return@safely
+                        // 不覆盖 MIUI 专用定制和快应用图标；普通通知即使已有位图也重新取图。
+                        if (notification.extras?.containsKey("miui.appIcon") == true ||
+                            isHybrid.invoke(null, sbn) == true) return@safely
+                        val target = targetPackage.invoke(null, notification) as? CharSequence
+                        if (!target.isNullOrEmpty() && canSubstitute.invoke(settingsInstance.get(null), pkg) == true) {
+                            target.toString()
+                        } else pkg
+                    }
                     val managerInstance = getImpl.invoke(null, appIcons) ?: return@safely
                     val postingUser = userId.invoke(sbn) as Int
                     val resolvedUser = if (postingUser >= 0) postingUser else
@@ -124,7 +139,11 @@ internal class NotificationThemeIconHook : IHook() {
                     if (resolvedUser < 0) return@safely
                     val bitmap = getBitmap.invoke(managerInstance, resolvedUser, iconPackage) as? Bitmap
                     if (bitmap == null || bitmap.isRecycled) {
-                        if (bitmapMiss.compareAndSet(false, true)) logI("notification theme icon: no usable bitmap")
+                        val reportedMiss = if (lsposedStatus) lsposedBitmapMiss else bitmapMiss
+                        if (reportedMiss.compareAndSet(false, true)) {
+                            logI(if (lsposedStatus) "notification theme icon: LSPosed status has no usable bitmap"
+                            else "notification theme icon: no usable bitmap")
+                        }
                         return@safely
                     }
                     val icon = Icon.createWithBitmap(bitmap)
@@ -133,8 +152,10 @@ internal class NotificationThemeIconHook : IHook() {
                     iconField.set(replacement, icon)
                     themedIcons.add(icon)
                     param.result = replacement
-                    if (bitmapUsed.compareAndSet(false, true)) {
-                        logI("notification theme icon: bitmap applied, original type=${originalIcon.type}")
+                    val reportedUse = if (lsposedStatus) lsposedBitmapUsed else bitmapUsed
+                    if (reportedUse.compareAndSet(false, true)) {
+                        val source = if (lsposedStatus) "LSPosed status" else "app notification"
+                        logI("notification theme icon: $source bitmap applied, original type=${originalIcon.type}")
                     }
                 }
             }
