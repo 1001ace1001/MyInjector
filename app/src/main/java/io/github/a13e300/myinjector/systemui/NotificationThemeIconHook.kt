@@ -10,15 +10,20 @@ import io.github.a13e300.myinjector.arch.IHook
 import io.github.a13e300.myinjector.arch.hookAfter
 import io.github.a13e300.myinjector.bridge.Unhook
 import io.github.a13e300.myinjector.logE
+import io.github.a13e300.myinjector.logI
 import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** HyperOS 3/4：普通通知退回原始小图标时，尝试使用系统主题应用图标。 */
+/** HyperOS 3/4：普通通知的状态栏图标统一使用系统主题应用图标。 */
 internal class NotificationThemeIconHook : IHook() {
     private val hooks = mutableListOf<Unhook>()
     private val reported = AtomicBoolean()
+    private val descriptorSeen = AtomicBoolean()
+    private val bitmapMiss = AtomicBoolean()
+    private val bitmapUsed = AtomicBoolean()
+    private val viewBound = AtomicBoolean()
     private val themedIcons = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Icon, Boolean>()))
     private val themedViews = Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>())
 
@@ -58,6 +63,8 @@ internal class NotificationThemeIconHook : IHook() {
         val settings = findClass("com.miui.systemui.notification.NotificationSettingsManager")
         val settingsInstance = settings.field("sINSTANCE")
         val canSubstitute = settings.getMethod("canSendSubstituteNotification", String::class.java)
+        val isHybrid = findClass("com.miui.systemui.notification.MiuiBaseNotifUtil")
+            .getMethod("isHybrid", StatusBarNotification::class.java)
 
         val iconView = findClass("com.android.systemui.statusbar.StatusBarIconView")
         val viewDescriptor = iconView.field("mIcon")
@@ -84,6 +91,7 @@ internal class NotificationThemeIconHook : IHook() {
                 safely {
                     val view = param.thisObject as ImageView
                     val themed = isThemed(view)
+                    if (themed && viewBound.compareAndSet(false, true)) logI("notification theme icon: bound to view")
                     val wasThemed = if (themed) !themedViews.add(view) else themedViews.remove(view)
                     // 首次绑定以及视图复用时重新计算滤镜，避免沿用上一枚图标的着色。
                     if (themed != wasThemed) updateColor.invoke(view)
@@ -92,13 +100,17 @@ internal class NotificationThemeIconHook : IHook() {
             hooks += getDescriptor.hookAfter { param ->
                 val original = param.result ?: return@hookAfter
                 safely {
+                    if (descriptorSeen.compareAndSet(false, true)) logI("notification theme icon: descriptor reached")
                     if ((typeField.get(original) as? Enum<*>)?.name != "NotifSmallIcon") return@safely
                     val notificationEntry = param.args[0]
                     val sbn = sbnField.get(notificationEntry) as? StatusBarNotification ?: return@safely
                     val notification = sbn.notification
-                    // 已由 MIUI 选出的主题、定制或快应用图标不覆盖；会话头像也保持原状。
-                    if (iconField.get(original) !== notification.smallIcon) return@safely
                     if (param.args[1] == false && important.invoke(param.thisObject, notificationEntry) == true) return@safely
+                    // OS4 普通通知也可能已经返回位图。只保留 MIUI 专用定制和快应用图标，
+                    // 不用 Icon 的对象身份判断普通通知是否需要向主题服务取图。
+                    if (notification.extras?.containsKey("miui.appIcon") == true ||
+                        isHybrid.invoke(null, sbn) == true) return@safely
+                    val originalIcon = iconField.get(original) as? Icon ?: return@safely
                     val pkg = sbn.packageName
                     if (pkg.isNullOrEmpty() || pkg == "android" || sbn.opPkg == "android" ||
                         testPolicy?.invoke(null, pkg) == true) return@safely
@@ -110,16 +122,23 @@ internal class NotificationThemeIconHook : IHook() {
                     val resolvedUser = if (postingUser >= 0) postingUser else
                         activeUser.invoke(userTracker.get(param.thisObject)) as Int
                     if (resolvedUser < 0) return@safely
-                    val bitmap = getBitmap.invoke(managerInstance, resolvedUser, iconPackage) as? Bitmap ?: return@safely
-                    if (bitmap.isRecycled) return@safely
+                    val bitmap = getBitmap.invoke(managerInstance, resolvedUser, iconPackage) as? Bitmap
+                    if (bitmap == null || bitmap.isRecycled) {
+                        if (bitmapMiss.compareAndSet(false, true)) logI("notification theme icon: no usable bitmap")
+                        return@safely
+                    }
                     val icon = Icon.createWithBitmap(bitmap)
                     val replacement = clone.invoke(original) ?: return@safely
                     // 不修改原生缓存；下次更新时仍从系统主题服务读取当前图标。
                     iconField.set(replacement, icon)
                     themedIcons.add(icon)
                     param.result = replacement
+                    if (bitmapUsed.compareAndSet(false, true)) {
+                        logI("notification theme icon: bitmap applied, original type=${originalIcon.type}")
+                    }
                 }
             }
+            logI("notification theme icon: hooks installed")
         } catch (error: Throwable) {
             onUnhook()
             throw error
