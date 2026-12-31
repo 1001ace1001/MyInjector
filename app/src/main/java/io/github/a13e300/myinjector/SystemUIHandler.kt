@@ -49,6 +49,7 @@ class SystemUIHandler : IHook() {
     private val notificationMiniWindow = io.github.a13e300.myinjector.systemui.NotificationMiniWindowHook {
         config.allowAllNotificationMiniWindow
     }
+    private val notificationThemeIcon = io.github.a13e300.myinjector.systemui.NotificationThemeIconHook()
 
     private fun doHookDndToast(cl: ClassLoader) {
         synchronized(pluginInitializeLock) {
@@ -113,6 +114,7 @@ class SystemUIHandler : IHook() {
         hookPlugin()
         subHook(notificationDetails)
         subHook(notificationMiniWindow)
+        subHook(notificationThemeIcon)
         hookExpandNotification()
         hookSplashScreen()
     }
@@ -124,6 +126,7 @@ class SystemUIHandler : IHook() {
         remoteConfig.close()
         notificationDetails.onUnhook()
         notificationMiniWindow.onUnhook()
+        notificationThemeIcon.onUnhook()
         return true
     }
 
