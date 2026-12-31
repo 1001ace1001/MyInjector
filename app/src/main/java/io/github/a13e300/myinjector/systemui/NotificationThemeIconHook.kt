@@ -21,11 +21,19 @@ internal class NotificationThemeIconHook : IHook() {
     private val hooks = mutableListOf<Unhook>()
     private val reported = AtomicBoolean()
     private val descriptorSeen = AtomicBoolean()
-    private val bitmapMiss = AtomicBoolean()
-    private val bitmapUsed = AtomicBoolean()
-    private val lsposedSeen = AtomicBoolean()
-    private val lsposedBitmapMiss = AtomicBoolean()
-    private val lsposedBitmapUsed = AtomicBoolean()
+    private class IconDiagnostics {
+        val seen = AtomicBoolean()
+        val bitmapMiss = AtomicBoolean()
+        val bitmapUsed = AtomicBoolean()
+    }
+
+    private enum class IconSource(val label: String) {
+        APP("app notification"),
+        LSPOSED_STATUS("LSPosed status"),
+        LSPOSED_MODULE("LSPosed module install/update"),
+    }
+
+    private val diagnostics = IconSource.entries.associateWith { IconDiagnostics() }
     private val viewBound = AtomicBoolean()
     private val themedIcons = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Icon, Boolean>()))
     private val themedViews = Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>())
@@ -112,13 +120,18 @@ internal class NotificationThemeIconHook : IHook() {
                     val originalIcon = iconField.get(original) as? Icon ?: return@safely
                     val pkg = sbn.packageName ?: return@safely
                     val opPkg = sbn.opPkg
-                    // 守护进程以系统身份发布状态通知，而主题图标属于管理器包名。
-                    // 只特判日志中确认的系统通知，不改变其他 android 通知的图标。
-                    val lsposedStatus = pkg == "android" && opPkg == "android" && sbn.uid == 1000 &&
-                        notification.channelId == "lsposed_status" && sbn.id == 2000
-                    val iconPackage = if (lsposedStatus) {
-                        if (lsposedSeen.compareAndSet(false, true)) {
-                            logI("notification theme icon: LSPosed status matched, original type=${originalIcon.type}")
+                    // LSPosed 以系统身份发通知。模块安装和更新共用频道，通知 ID 按模块分配。
+                    val source = if (pkg == "android" && opPkg == "android" && sbn.uid == 1000) {
+                        when (notification.channelId) {
+                            "lsposed_status" -> if (sbn.id == 2000) IconSource.LSPOSED_STATUS else return@safely
+                            "lsposed_module_updated" -> IconSource.LSPOSED_MODULE
+                            else -> return@safely
+                        }
+                    } else IconSource.APP
+                    val stats = diagnostics.getValue(source)
+                    val iconPackage = if (source != IconSource.APP) {
+                        if (stats.seen.compareAndSet(false, true)) {
+                            logI("notification theme icon: ${source.label} matched, original type=${originalIcon.type}")
                         }
                         "org.lsposed.manager"
                     } else {
@@ -139,10 +152,8 @@ internal class NotificationThemeIconHook : IHook() {
                     if (resolvedUser < 0) return@safely
                     val bitmap = getBitmap.invoke(managerInstance, resolvedUser, iconPackage) as? Bitmap
                     if (bitmap == null || bitmap.isRecycled) {
-                        val reportedMiss = if (lsposedStatus) lsposedBitmapMiss else bitmapMiss
-                        if (reportedMiss.compareAndSet(false, true)) {
-                            logI(if (lsposedStatus) "notification theme icon: LSPosed status has no usable bitmap"
-                            else "notification theme icon: no usable bitmap")
+                        if (stats.bitmapMiss.compareAndSet(false, true)) {
+                            logI("notification theme icon: ${source.label} has no usable bitmap")
                         }
                         return@safely
                     }
@@ -152,10 +163,8 @@ internal class NotificationThemeIconHook : IHook() {
                     iconField.set(replacement, icon)
                     themedIcons.add(icon)
                     param.result = replacement
-                    val reportedUse = if (lsposedStatus) lsposedBitmapUsed else bitmapUsed
-                    if (reportedUse.compareAndSet(false, true)) {
-                        val source = if (lsposedStatus) "LSPosed status" else "app notification"
-                        logI("notification theme icon: $source bitmap applied, original type=${originalIcon.type}")
+                    if (stats.bitmapUsed.compareAndSet(false, true)) {
+                        logI("notification theme icon: ${source.label} bitmap applied, original type=${originalIcon.type}")
                     }
                 }
             }
