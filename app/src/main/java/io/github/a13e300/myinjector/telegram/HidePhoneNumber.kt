@@ -5,7 +5,6 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.view.View
 import android.widget.TextView
-import io.github.a13e300.myinjector.Entry
 import io.github.a13e300.myinjector.R
 import io.github.a13e300.myinjector.arch.InstanceOpType
 import io.github.a13e300.myinjector.arch.ObfsTable
@@ -20,7 +19,6 @@ import io.github.a13e300.myinjector.arch.getInsnWide
 import io.github.a13e300.myinjector.arch.getObjAs
 import io.github.a13e300.myinjector.arch.getObjS
 import io.github.a13e300.myinjector.arch.hookAfter
-import io.github.a13e300.myinjector.arch.hookAfter
 import io.github.a13e300.myinjector.arch.hookAllAfter
 import io.github.a13e300.myinjector.arch.toObfsInfo
 import io.github.a13e300.myinjector.logD
@@ -33,13 +31,15 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
     private fun deobf(creator: ObfsTableCreator): ObfsTable {
 
         val settingsActivitySetInfo = creator.create("SettingsActivitySetInfo") { bridge ->
-            telegramNamedMethod(bridge, "org.telegram.ui.SettingsActivity", "setInfo", "org.telegram.tgnet.TLRPC\$User")
-                ?.let { return@create it.toObfsInfo() }
-            bridge.findMethod {
-                matcher {
-                    usingEqStrings(" • @")
-                }
-            }.single().toObfsInfo()
+            // 13.5.0 将设置页用户改为 TLGen_User；无参 setInfo 不是写入副标题的方法。
+            for (userType in listOf("org.telegram.tlgen.TLGen_User", "org.telegram.tgnet.TLRPC\$User")) {
+                telegramNamedMethod(bridge, "org.telegram.ui.SettingsActivity", "setInfo", userType)
+                    ?.takeIf { it.returnTypeName == "void" }
+                    ?.let { return@create it.toObfsInfo() }
+            }
+            val candidates = bridge.findMethod { matcher { usingEqStrings(" • @") } }
+            check(candidates.size == 1) { "SettingsActivity.setInfo: expected one subtitle writer, found ${candidates.size}" }
+            candidates.single().toObfsInfo()
         }
 
         var located = false
@@ -200,7 +200,13 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
 
     private fun locateProfileActivityOnBindViewHolderAndRowFields(creator: ObfsTableCreator) {
         val bridge = creator.bridge
+        val profileClass = "org.telegram.ui.ProfileActivity"
+        val fields by lazy { bridge.getClassData(profileClass)?.fields.orEmpty() }
         val onBindViewHolder = creator.create("ProfileActivityListAdapterOnBindViewHolder") {
+            telegramNamedMethod(bridge, "$profileClass\$ListAdapter", "onBindViewHolder",
+                "androidx.recyclerview.widget.RecyclerView\$ViewHolder", "int")
+                ?.takeIf { it.returnTypeName == "void" }
+                ?.let { return@create it.toObfsInfo() }
             bridge.findMethod { matcher {
                 usingEqStrings("ProfileBirthdayTodayValueYear")
             } }.single().toObfsInfo()
@@ -208,7 +214,9 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
         val binding by lazy { bridge.getMethodData(onBindViewHolder.descriptor)!! }
         val code by lazy { scanTelegramDex(bridge, binding) }
 
-        fun row(resource: String): FieldData {
+        fun row(name: String, resource: String): FieldData {
+            fields.singleOrNull { it.name == name && it.typeName == "int" &&
+                !java.lang.reflect.Modifier.isStatic(it.modifiers) }?.let { return it }
             val label = code.calls.first { call -> call.args.any { it.isResource(resource) } }
             // R8 may inline synthetic getters. Read the field used in the row
             // comparison, before the localized label in that branch.
@@ -218,8 +226,8 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
                 }
             }.fields.single { it.className == "org.telegram.ui.ProfileActivity" && it.typeName == "int" }
         }
-        creator.create("ProfileActivityNumberRow") { row("NumberUnknown").toObfsInfo() }
-        creator.create("ProfileActivityPhoneRow") { row("PhoneMobile").toObfsInfo() }
+        creator.create("ProfileActivityNumberRow") { row("numberRow", "NumberUnknown").toObfsInfo() }
+        creator.create("ProfileActivityPhoneRow") { row("phoneRow", "PhoneMobile").toObfsInfo() }
         val giftColor by lazy {
             val gift = code.calls.first { it.args.any { arg -> arg.isResource("msg_input_gift") } }
             val tint = code.calls.first {
@@ -290,24 +298,24 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
             val indexAfterPhone = oldText.indexOf(" • @")
             val currentNumber =
                 if (indexAfterPhone >= 0) oldText.substring(0 until indexAfterPhone) else oldText
+            // 宿主已隐藏号码时，副标题可能为空或只剩 @用户名。
+            if (currentNumber.trimStart().startsWith('@') || currentNumber.none(Char::isDigit)) return@hookAfter
             val textAfterPhone =
                 if (indexAfterPhone >= 0) oldText.substring(indexAfterPhone until oldText.length) else ""
 
-            subtitleView.text =
-                (if (show) currentNumber else "点击显示电话号码") + textAfterPhone
-            subtitleView.setOnClickListener {
+            fun displayText() = (if (show) currentNumber else "点击显示电话号码") + textAfterPhone
+            var displayed = displayText()
+            subtitleView.text = displayed
+            val toggle = View.OnClickListener {
+                // 原生设置可能已重新写入副标题，不从之前的回调恢复旧号码。
+                if (subtitleView.text.toString() != displayed) return@OnClickListener
                 show = !show
-                subtitleView.text =
-                    (if (show) currentNumber else "点击显示电话号码") + textAfterPhone
+                displayed = displayText()
+                subtitleView.text = displayed
             }
+            subtitleView.setOnClickListener(toggle)
             // subtitleView is too thin, so also allow click title to switch state
-            val titleView =
-                param.thisObject.getObjAs<TextView>(SettingsActivityTitleView.memberName)
-            titleView.setOnClickListener {
-                show = !show
-                subtitleView.text =
-                    (if (show) currentNumber else "点击显示电话号码") + textAfterPhone
-            }
+            param.thisObject.getObjAs<TextView>(SettingsActivityTitleView.memberName).setOnClickListener(toggle)
         }
 
         val ProfileActivityListAdapterOnBindViewHolder =
@@ -338,8 +346,8 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
             .getFieldInstance(classLoader).also { it.isAccessible = true }
         val phoneRowField = org.luckypray.dexkit.wrap.DexField(ProfileActivityPhoneRow.descriptor)
             .getFieldInstance(classLoader).also { it.isAccessible = true }
-        val onBindViewHolder =
-            classProfileActivity_ListAdapter.declaredMethods.single { it.name == ProfileActivityListAdapterOnBindViewHolder.memberName }
+        val onBindViewHolder = org.luckypray.dexkit.wrap.DexMethod(ProfileActivityListAdapterOnBindViewHolder.descriptor)
+            .getMethodInstance(classLoader)
         // onBindViewHolder(RecyclerView.Holder, int)
         val holderClass = onBindViewHolder.parameterTypes[0]
         // the only View field
@@ -364,14 +372,14 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
             val numberRow = numberRowField.getInt(profileActivity)
             if (param.args[1] != phoneRow && param.args[1] != numberRow) return@hookAfter
             val cell = holderItemViewField.get(param.args[0]) as View
-            val ctx = cell.context
-            ctx.addModuleAssets()
+            if (!textDetailClass.isInstance(cell)) return@hookAfter
             val tv = textDetailCellTextViewField.get(cell) as TextView
             val phoneNumber = tv.text
             val phoneHidden = locale.string("PhoneHidden", TelegramResources.table.id("string", "PhoneHidden"))
-            if (phoneNumber == phoneHidden) {
-                return@hookAfter
-            }
+            // 号码行也可能只显示原生 MobileHidden/NumberUnknown 等提示。
+            if (phoneNumber.toString() == phoneHidden || phoneNumber.none(Char::isDigit)) return@hookAfter
+            val ctx = cell.context
+            ctx.addModuleAssets()
 
             var show by extraField(
                 profileActivity,
@@ -397,13 +405,14 @@ class HidePhoneNumber : MyDynHook("hidePhoneNumber") {
             }
             setIcon()
             // not obfuscated
-            cell.call("setImageClickListener", object : View.OnClickListener {
-                override fun onClick(v: View) {
-                    val newShow = !show
-                    show = newShow
-                    setIcon()
-                    tv.text = if (newShow) phoneNumber else "号码已隐藏"
-                }
+            var displayed = tv.text.toString()
+            cell.call("setImageClickListener", View.OnClickListener {
+                // RecyclerView 单元格可能已经被宿主复用，不恢复上一次绑定的号码。
+                if (tv.text.toString() != displayed) return@OnClickListener
+                show = !show
+                setIcon()
+                tv.text = if (show) phoneNumber else "号码已隐藏"
+                displayed = tv.text.toString()
             })
         }
     }
